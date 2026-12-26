@@ -3,7 +3,10 @@ package dev.mobilecode
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
@@ -21,6 +24,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 
 /** Shows opencode's own web interface. Closing this changes nothing for the agent. */
@@ -91,6 +95,33 @@ class MainActivity : Activity() {
             })
         }
         setContentView(layout)
+        if (action == null) layout.postDelayed({ if (layout.isAttachedToWindow) showLog(layout) }, SLOW)
+    }
+
+    /** Taking this long suggests a problem, so show what opencode is doing. */
+    private fun showLog(layout: LinearLayout) {
+        val text = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+        }
+        val scroll = ScrollView(this).apply { addView(text) }
+        layout.addView(Button(this).apply {
+            this.text = "Copy log"
+            setOnClickListener {
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("MobileCode log", AgentService.log))
+            }
+        })
+        layout.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        fun refresh() {
+            if (!layout.isAttachedToWindow) return
+            if (text.text.toString() != AgentService.log) {
+                text.text = AgentService.log
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
+            layout.postDelayed(::refresh, 1_000)
+        }
+        refresh()
     }
 
     private fun closeWeb() {
@@ -203,5 +234,6 @@ class MainActivity : Activity() {
 
     private companion object {
         const val PICK_FILE = 1
+        const val SLOW = 15_000L
     }
 }

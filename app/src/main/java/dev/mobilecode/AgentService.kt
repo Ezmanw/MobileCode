@@ -134,8 +134,9 @@ class AgentService : Service() {
         val port = freePort(prefs.getInt("port", 0))
         prefs.edit().putString("password", password).putInt("port", port).apply()
 
+        note("Starting opencode on port $port")
         val running = linux.start(
-            "exec opencode serve --hostname 127.0.0.1 --port $port",
+            "exec opencode serve --hostname 127.0.0.1 --port $port --print-logs",
             mapOf(
                 "OPENCODE_SERVER_PASSWORD" to password,
                 "OPENCODE_DISABLE_AUTOUPDATE" to "1",
@@ -147,14 +148,14 @@ class AgentService : Service() {
         val tail = ArrayDeque<String>()
         try {
             running.inputStream.bufferedReader().forEachLine {
-                Log.i(TAG, it)
+                note(it)
                 tail.addLast(it)
                 if (tail.size > 20) tail.removeFirst()
             }
         } catch (e: IOException) {
             // The pipe closes under us when the process is destroyed.
         }
-        running.waitFor()
+        note("opencode exited with code ${running.waitFor()}")
         watcher.interrupt()
         setBusy { clear() }
         return tail.joinToString("\n")
@@ -163,6 +164,7 @@ class AgentService : Service() {
     /** Waits for the server, then follows its events until it exits. */
     private fun watch(running: Process, port: Int, password: String) {
         var announced = false
+        var problem = ""
         while (running.isAlive && !stopping) {
             try {
                 request(port, password, "/global/event").apply { readTimeout = 60_000 }.inputStream.bufferedReader().use { events ->
@@ -178,7 +180,9 @@ class AgentService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                if (announced) Log.w(TAG, "event stream: $e")
+                // Refused connections are normal while it starts, so each problem is noted once.
+                if (e.toString() != problem) note("Connecting to opencode: $e")
+                problem = e.toString()
             }
             try {
                 Thread.sleep(500)
@@ -300,6 +304,19 @@ class AgentService : Service() {
 
         /** Called on the main thread whenever [state] changes. */
         var listener: ((State) -> Unit)? = null
+
+        private val recent = ArrayDeque<String>()
+
+        /** The last lines of output, shown when starting takes too long. */
+        val log: String get() = synchronized(recent) { recent.joinToString("\n") }
+
+        private fun note(line: String) {
+            Log.i(TAG, line)
+            synchronized(recent) {
+                recent.addLast(line)
+                if (recent.size > 200) recent.removeFirst()
+            }
+        }
 
         private fun publish(next: State) {
             state = next
